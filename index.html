@@ -1,1 +1,159 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>منصة التنبيهات المباشرة - Binance Alerts</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, sans-serif; }
+        body { background-color: #12161c; color: #eceff1; height: 100vh; display: flex; flex-direction: column; }
+        
+        header { 
+            background-color: #1e2329; 
+            padding: 12px 20px; 
+            display: flex; 
+            justify-content: space-between; 
+            align-items: center;
+            border-bottom: 1px solid #2b313a;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        
+        .controls { display: flex; gap: 10px; align-items: center; }
+        select, button { 
+            background-color: #2b313a; color: #fff; border: 1px solid #474d57; 
+            padding: 6px 12px; border-radius: 4px; outline: none; cursor: pointer;
+        }
+        button:hover { background-color: #f0b90b; color: #000; font-weight: bold; }
+
+        .live-stats { display: flex; gap: 15px; align-items: center; }
+        .stat-value { font-weight: bold; color: #f0b90b; }
+
+        /* منطقة التنبيهات */
+        #alertBox {
+            background-color: #2b313a;
+            color: #fff;
+            padding: 10px 20px;
+            font-weight: bold;
+            text-align: center;
+            display: none;
+            transition: all 0.3s ease;
+        }
+        .alert-buy { background-color: #0ecb81 !important; color: #000 !important; }
+        .alert-sell { background-color: #f6465d !important; color: #fff !important; }
+
+        .main-container { flex: 1; display: flex; height: calc(100vh - 110px); }
+        .chart-container { flex: 1; height: 100%; }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div style="font-weight:bold; color:#f0b90b;">🔔 بوت التنبيهات المباشر (Binance)</div>
+        
+        <div class="controls">
+            <label for="pairSelect">العملة:</label>
+            <select id="pairSelect" onchange="switchPair()">
+                <option value="btcusdt">BTC/USDT</option>
+                <option value="ethusdt">ETH/USDT</option>
+                <option value="solusdt">SOL/USDT</option>
+                <option value="bnbusdt">BNB/USDT</option>
+            </select>
+            <button onclick="enableAudio()">🔊 تفعيل صوت التنبيه</button>
+        </div>
+
+        <div class="live-stats">
+            <div>السعر: <span id="livePrice" class="stat-value">--</span></div>
+            <div>التغير (24s): <span id="liveChange" class="stat-value">--</span></div>
+        </div>
+    </header>
+
+    <!-- شريط التنبيه اللحظي -->
+    <div id="alertBox">في انتظار إشارات التنبيه...</div>
+
+    <div class="main-container">
+        <div class="chart-container" id="tv_chart_container"></div>
+    </div>
+
+    <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+    <script>
+        let ws;
+        let widget;
+        let audioCtx;
+
+        // تفعيل الصوت في المتصفح عند ضغط الزر (شرط أمان في المتصفحات)
+        function enableAudio() {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            alert("تم تفعيل الصوت بنجاح! سيرن الجرس عند حدوث تنبيه.");
+        }
+
+        // تشغيل صوت تنبيه برمجي بدون الحاجة لملفات خارجية
+        function playBeep(freq = 800, duration = 300) {
+            if (!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.frequency.value = freq;
+            osc.start();
+            setTimeout(() => osc.stop(), duration);
+        }
+
+        function loadChart(symbol) {
+            document.getElementById('tv_chart_container').innerHTML = '';
+            widget = new TradingView.widget({
+                "autosize": true,
+                "symbol": "BINANCE:" + symbol.toUpperCase(),
+                "interval": "15",
+                "theme": "dark",
+                "style": "1",
+                "locale": "ar",
+                "container_id": "tv_chart_container",
+                "studies": ["Volume@tv-basicstudies", "RSI@tv-basicstudies"]
+            });
+        }
+
+        function connectBinanceWS(symbol) {
+            if (ws) ws.close();
+
+            // الاتصال ببيانات بينانس المباشرة
+            ws = new WebSocket(`wss://stream.binance.com:9443/ws/${symbol}@ticker`);
+
+            ws.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                const price = parseFloat(data.c).toFixed(2);
+                const priceChange = parseFloat(data.P).toFixed(2);
+
+                document.getElementById('livePrice').innerText = `$${price}`;
+                document.getElementById('liveChange').innerText = `${priceChange}%`;
+
+                // --- منطق التنبيهات (مثال: تغير سريع أو مفاجئ في السعر) ---
+                // يمكنك تعديل هذا الشرط كما تحب (مثلاً عند تغير أعلى من 3%)
+                if (Math.abs(priceChange) >= 3.0) {
+                    triggerAlert(`تنبيه: حركة سريعة على ${symbol.toUpperCase()} بنسبة ${priceChange}% !`, priceChange > 0 ? 'buy' : 'sell');
+                }
+            };
+        }
+
+        function triggerAlert(message, type) {
+            const box = document.getElementById('alertBox');
+            box.innerText = message;
+            box.style.display = 'block';
+            box.className = type === 'buy' ? 'alert-buy' : 'alert-sell';
+
+            playBeep(type === 'buy' ? 900 : 400, 400); // صوت حاد للشراء وصوت بموجة منخفضة للبيع
+        }
+
+        function switchPair() {
+            const selectedPair = document.getElementById('pairSelect').value;
+            loadChart(selectedPair);
+            connectBinanceWS(selectedPair);
+        }
+
+        window.onload = function() {
+            switchPair();
+        };
+    </script>
+</body>
+</html>
 
